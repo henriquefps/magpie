@@ -1,0 +1,83 @@
+# magpie
+
+A minimal, local-network universal clipboard + file drop between a Mac and
+one or more Android phones. Mac is the host (a menu-bar daemon, same
+skeleton as [quill](../quill) and [parrot](../parrot)); phones are clients,
+connecting by fixed IP — no discovery service, no cloud, nothing leaves your
+LAN.
+
+Named for the bird that collects shiny things and carries them off.
+
+## How it works
+
+```
+┌─────────────────────┐        WebSocket (ws://<mac-ip>:7420)        ┌──────────────────────┐
+│   Mac (host)         │◀──────────────────────────────────────────▶│  Android (client)     │
+│                       │        one connection per paired phone      │                       │
+│ • NWListener + WS     │                                              │ • Foreground service  │
+│ • NSPasteboard watch  │                                              │ • ClipboardManager    │
+│ • writes ~/Downloads  │                                              │ • writes Downloads/   │
+└─────────────────────┘                                              └──────────────────────┘
+```
+
+- **Mac is always the host.** It listens on a fixed TCP port (default
+  `7420`) and accepts WebSocket connections from any paired phone. Multiple
+  phones can be connected at once — a clipboard change on the Mac fans out
+  to every paired, connected client; a change from any phone updates the
+  Mac and every *other* paired phone.
+- **Fixed IP, no discovery.** Both sides already have static IPs on the LAN
+  (per your network setup), so there's no mDNS/Bonjour layer to get right —
+  the phone is configured once with the Mac's IP and port.
+- **Pairing token, not open access.** On first run (or `magpie pair`), the
+  Mac generates a short alphanumeric code and prints it. The phone enters
+  the Mac's IP/port plus that code once; the Mac remembers the phone's
+  token afterwards (`~/.config/magpie/paired-devices.json`). Anything on
+  the LAN without a valid token is rejected at the WebSocket handshake.
+- **Background on Android, honestly:** Android blocks background clipboard
+  *reads* since API 29 unless the app holds input focus or runs as a
+  foreground service with an active listener — this is a documented
+  platform restriction, not a bug we can route around. magpie's Android
+  side runs the sync as a foreground service (persistent low-priority
+  notification) to get that listener to fire as reliably as the platform
+  allows; Mac → phone delivery (writing the phone's clipboard) has no such
+  restriction and always works in the background.
+
+## Wire protocol
+
+One WebSocket connection per paired phone. Every message is a JSON **control
+frame** (WS text frame); binary payloads (image bytes, file bytes) follow
+immediately as a **binary frame**, correlated by `id`. This keeps small
+clipboard-text messages cheap (no base64 bloat) while still riding one
+connection.
+
+Control frame shape:
+
+```json
+{ "id": "uuid", "type": "clipboard-text", "text": "copied string" }
+{ "id": "uuid", "type": "clipboard-image", "mime": "image/png", "bytes": 48213 }
+{ "id": "uuid", "type": "file", "name": "invoice.pdf", "mime": "application/pdf", "bytes": 1839213 }
+{ "id": "uuid", "type": "pair-request", "token": "K7QX-9F2M" }
+{ "id": "uuid", "type": "pair-accepted", "deviceName": "Henrique's Mac" }
+{ "id": "uuid", "type": "pair-rejected", "reason": "invalid token" }
+```
+
+- `clipboard-text` / `pair-*` are control-only — no binary frame follows.
+- `clipboard-image` and `file` are immediately followed by one binary WS
+  frame of exactly `bytes` length — the raw payload.
+- The receiver applying a `clipboard-text`/`clipboard-image` locally must
+  suppress its own watcher from re-broadcasting that exact change back
+  (echo suppression) — otherwise a two-device setup ping-pongs the same
+  clipboard entry forever.
+- `id` is a UUID the sender generates; used for echo suppression and future
+  ack/retry, not required to be globally unique beyond that.
+
+## Repo layout
+
+```
+magpie/
+├── mac/       Swift Package — the host daemon (magpie CLI + menu bar)
+└── android/   Kotlin/Gradle — the phone client (foreground service + UI)
+```
+
+See [mac/README.md](mac/README.md) and [android/README.md](android/README.md)
+for platform-specific build/install instructions.

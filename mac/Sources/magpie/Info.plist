@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.hfps.magpie</string>
+    <key>CFBundleName</key>
+    <string>magpie</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>magpie listens on your local network so paired Android phones can sync clipboard text, images, and files with this Mac. Nothing leaves your LAN.</string>
+</dict>
+</plist>
