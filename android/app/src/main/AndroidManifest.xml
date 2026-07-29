@@ -24,6 +24,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SyncNowActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Magpie.Transparent"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTask" />
+
         <service
             android:name=".ClipboardSyncService"
             android:exported="false"

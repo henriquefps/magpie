@@ -62,16 +62,7 @@ class ClipboardSyncService : Service() {
         connect()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Tapping the notification's "Sync clipboard now" action re-delivers
-        // here via onStartCommand rather than onCreate (the service is
-        // already running) — that tap is itself the momentary interaction
-        // that lets the read succeed even though the app isn't foregrounded.
-        if (intent?.action == ACTION_SYNC_NOW) {
-            syncClipboardNow(applicationContext)
-        }
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
         stopped = true
@@ -263,16 +254,27 @@ class ClipboardSyncService : Service() {
     }
 
     private fun buildNotification(status: String): Notification {
-        val syncIntent = Intent(this, ClipboardSyncService::class.java).setAction(ACTION_SYNC_NOW)
-        val syncPendingIntent = PendingIntent.getService(
+        // SyncNowActivity, not the service directly — only a genuinely
+        // focused Activity satisfies Android's background clipboard-read
+        // restriction; PendingIntent.getService() does not.
+        val syncIntent = Intent(this, SyncNowActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val syncPendingIntent = PendingIntent.getActivity(
             this, 0, syncIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+
+        val openIntent = Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val openPendingIntent = PendingIntent.getActivity(
+            this, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("magpie")
             .setContentText(status)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
+            .setContentIntent(openPendingIntent)
             .addAction(android.R.drawable.ic_menu_upload, "Sync clipboard now", syncPendingIntent)
+            .addAction(android.R.drawable.ic_menu_view, "Open magpie", openPendingIntent)
             .build()
     }
 
@@ -294,7 +296,6 @@ class ClipboardSyncService : Service() {
         private const val CHANNEL_ID = "magpie-sync"
         private const val NOTIFICATION_ID = 1
         private const val RECONNECT_DELAY_MS = 5000L
-        const val ACTION_SYNC_NOW = "dev.hfps.magpie.ACTION_SYNC_NOW"
 
         /** Set while the service is alive — same-process access from the
          * Activity/notification action, no binding needed. */

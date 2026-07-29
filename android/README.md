@@ -47,25 +47,30 @@ in increasing order of "automatic":
    `OnPrimaryClipChangedListener` fires and reads succeed whenever the app
    has focus — no setup needed.
 2. **Manual, from the app or the notification, works in the background
-   with no extra permission.** A "Sync clipboard now" button in the app,
-   and the same action on the persistent notification, read the clipboard
-   at the moment you tap — that direct interaction is enough to satisfy
-   the platform's focus check even though the app itself isn't
-   foregrounded.
-3. **Fully automatic in the background, opt-in.** Enabling
+   with no extra permission.** A "Sync clipboard now" button in the app
+   does the read+send at the moment you tap it — that's a genuinely
+   focused Activity, so it always works. The same action on the
+   persistent notification launches `SyncNowActivity`, an invisible
+   trampoline that becomes the focused window for a fraction of a second
+   (the read happens in its `onResume()`, then it finishes itself) —
+   this is the part that matters: a `PendingIntent.getService()` does
+   **not** give the app real focus, so an earlier version of this that
+   redelivered straight to the service silently failed. Only a genuinely
+   focused Activity, even an invisible one, satisfies the platform check.
+3. **Fully automatic in the background, opt-in and unreliable.** Enabling
    `ClipboardAccessibilityService` (Settings → Accessibility, linked from
-   the app's "Enable in Settings" button) exempts the app from the
-   background-read restriction entirely — the same technique other
-   clipboard-manager apps use. It's a real, sensitive permission grant
-   (Android shows its own warning about it), so it's off by default; the
-   app explains what it's for right where you'd enable it. This service
-   does nothing with accessibility events — its only purpose is the
-   exemption.
-
-None of this is part of Android's documented public API contract — it's
-empirically how the platform behaves, relied upon by this app (and others)
-the same way. Treat reliability as "best effort, matches other clipboard
-apps," not a guarantee across every OEM skin and Android version.
+   the app's "Enable in Settings" button) is *supposed* to exempt the app
+   from the background-read restriction — the technique some
+   clipboard-manager apps use — but in testing on a real device it did
+   **not** restore background reads; the app still only picks up copies
+   automatically while it's in the foreground. This isn't part of
+   Android's documented API contract, Google has tightened it over
+   several OS versions, and it may simply no longer work on current
+   Android. The toggle and permission request are left in since it's
+   harmless to enable and might help on some OEM/version combinations,
+   but don't rely on it — options 1 and 2 above are the ones with a real
+   mechanism behind them (window focus), not an empirically-observed
+   loophole.
 
 ## Stack
 
