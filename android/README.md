@@ -40,37 +40,30 @@ active listener. Writing the clipboard (Mac → phone) has no such
 restriction and always works in the background. Files always sync too,
 since they're sent explicitly rather than clipboard-triggered.
 
-For phone → Mac, magpie gives you three ways to get text/images across,
-in increasing order of "automatic":
+For phone → Mac, there are two ways to get text/images across:
 
 1. **Automatic while the app is open.** `ClipboardSyncService`'s
    `OnPrimaryClipChangedListener` fires and reads succeed whenever the app
    has focus — no setup needed.
-2. **Manual, from the app or the notification, works in the background
-   with no extra permission.** A "Sync clipboard now" button in the app
-   does the read+send at the moment you tap it — that's a genuinely
-   focused Activity, so it always works. The same action on the
-   persistent notification launches `SyncNowActivity`, an invisible
-   trampoline that becomes the focused window for a fraction of a second
-   (the read happens in its `onResume()`, then it finishes itself) —
-   this is the part that matters: a `PendingIntent.getService()` does
-   **not** give the app real focus, so an earlier version of this that
-   redelivered straight to the service silently failed. Only a genuinely
-   focused Activity, even an invisible one, satisfies the platform check.
-3. **Fully automatic in the background, opt-in and unreliable.** Enabling
-   `ClipboardAccessibilityService` (Settings → Accessibility, linked from
-   the app's "Enable in Settings" button) is *supposed* to exempt the app
-   from the background-read restriction — the technique some
-   clipboard-manager apps use — but in testing on a real device it did
-   **not** restore background reads; the app still only picks up copies
-   automatically while it's in the foreground. This isn't part of
-   Android's documented API contract, Google has tightened it over
-   several OS versions, and it may simply no longer work on current
-   Android. The toggle and permission request are left in since it's
-   harmless to enable and might help on some OEM/version combinations,
-   but don't rely on it — options 1 and 2 above are the ones with a real
-   mechanism behind them (window focus), not an empirically-observed
-   loophole.
+2. **Manual, from the app, works regardless of foreground/background.**
+   The "Sync clipboard now" button reads and sends at the moment you tap
+   it — a real foreground button press, so it always works.
+
+Two things were tried and dropped after testing confirmed they don't
+actually work, on-device:
+
+- **A notification action** that routed the read through an invisible
+  trampoline Activity (focus happening in `onResume()`) — still didn't
+  restore a working background read.
+- **An opt-in Accessibility Service**, the technique some clipboard-manager
+  apps rely on for a background-read exemption — also didn't restore
+  automatic background sync in testing. This isn't part of Android's
+  documented API contract, and it appears to no longer work (Google has
+  tightened background clipboard access over several OS versions).
+
+So: open the app when you want phone → Mac sync, or tap "Sync clipboard
+now" if you don't want to fully switch to it. Mac → phone and file
+transfers both work regardless.
 
 ## Stack
 

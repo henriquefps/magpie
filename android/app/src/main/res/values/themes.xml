@@ -1,6 +1,3 @@
 <resources>
     <style name="Theme.Magpie" parent="android:Theme.Material.Light.NoActionBar" />
-
-    <!-- SyncNowActivity's theme: a real (focusable) window, just invisible. -->
-    <style name="Theme.Magpie.Transparent" parent="android:Theme.Translucent.NoTitleBar" />
 </resources>

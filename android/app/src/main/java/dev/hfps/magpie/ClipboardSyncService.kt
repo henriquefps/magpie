@@ -254,14 +254,10 @@ class ClipboardSyncService : Service() {
     }
 
     private fun buildNotification(status: String): Notification {
-        // SyncNowActivity, not the service directly — only a genuinely
-        // focused Activity satisfies Android's background clipboard-read
-        // restriction; PendingIntent.getService() does not.
-        val syncIntent = Intent(this, SyncNowActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val syncPendingIntent = PendingIntent.getActivity(
-            this, 0, syncIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        // "Sync clipboard now" as a notification action was removed: even
+        // routed through a focused trampoline Activity, it didn't restore
+        // a working background read on-device. Use the in-app button
+        // instead (a real foreground button tap, confirmed working).
         val openIntent = Intent(this, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val openPendingIntent = PendingIntent.getActivity(
             this, 1, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -273,7 +269,6 @@ class ClipboardSyncService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_upload, "Sync clipboard now", syncPendingIntent)
             .addAction(android.R.drawable.ic_menu_view, "Open magpie", openPendingIntent)
             .build()
     }

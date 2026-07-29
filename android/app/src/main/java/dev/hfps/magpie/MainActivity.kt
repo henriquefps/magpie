@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,13 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,11 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 
 class MainActivity : ComponentActivity() {
 
@@ -101,26 +95,6 @@ private fun StatusRow(status: ConnectionStatus) {
     }
 }
 
-/** Re-checks whether ClipboardAccessibilityService is enabled whenever the
- * activity resumes — the only reliable moment to catch a change made in
- * System Settings, since Compose has no push signal for that. */
-@Composable
-private fun rememberAccessibilityEnabled(): Boolean {
-    val context = LocalContext.current
-    var enabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                enabled = isAccessibilityServiceEnabled(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    return enabled
-}
-
 @Composable
 private fun PairingScreen(prefs: Prefs, onConnect: () -> Unit, onStop: () -> Unit) {
     var host by remember { mutableStateOf(prefs.host) }
@@ -128,7 +102,6 @@ private fun PairingScreen(prefs: Prefs, onConnect: () -> Unit, onStop: () -> Uni
     var token by remember { mutableStateOf(prefs.token) }
     val status by SyncStatus.state.collectAsState()
     val context = LocalContext.current
-    val accessibilityEnabled = rememberAccessibilityEnabled()
 
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -181,33 +154,6 @@ private fun PairingScreen(prefs: Prefs, onConnect: () -> Unit, onStop: () -> Uni
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text("Sync clipboard now")
-            }
-        }
-
-        HorizontalDivider()
-
-        Text("Background sync", style = MaterialTheme.typography.titleMedium)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val (color, label) =
-                if (accessibilityEnabled) {
-                    Color(0xFF2E7D32) to "On — clipboard syncs even while the app isn't open"
-                } else {
-                    Color.Gray to "Off — copy syncs only while this app is open, or via the notification/sync button"
-                }
-            Box(modifier = Modifier.size(10.dp).background(color, CircleShape))
-            Text(label, color = color)
-        }
-        if (!accessibilityEnabled) {
-            Text(
-                "Enabling this grants an Accessibility permission — Android will show a warning that it's a " +
-                    "sensitive permission. magpie only uses it to bypass the background clipboard-read " +
-                    "restriction; it doesn't read your screen or track anything.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            OutlinedButton(onClick = {
-                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }) {
-                Text("Enable in Settings")
             }
         }
     }
