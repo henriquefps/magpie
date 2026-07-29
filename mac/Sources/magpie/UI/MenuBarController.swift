@@ -11,6 +11,7 @@ final class MenuBarController {
 
     var onRegenerateCode: (() -> Void)?
     var onShowQRCode: (() -> Void)?
+    var onManageDevices: (() -> Void)?
     var onSendFile: (() -> Void)?
     var onQuit: (() -> Void)?
 
@@ -38,6 +39,11 @@ final class MenuBarController {
         )
         menu.addItem(regenerate)
 
+        let manageDevices = NSMenuItem(
+            title: "Manage devices…", action: #selector(manageDevicesClicked), keyEquivalent: ""
+        )
+        menu.addItem(manageDevices)
+
         menu.addItem(.separator())
 
         let sendFile = NSMenuItem(title: "Send file…", action: #selector(sendFileClicked), keyEquivalent: "")
@@ -48,7 +54,7 @@ final class MenuBarController {
         let quit = NSMenuItem(title: "Quit magpie", action: #selector(quitClicked), keyEquivalent: "q")
         menu.addItem(quit)
 
-        for item in [showQR, regenerate, sendFile, quit] { item.target = self }
+        for item in [showQR, regenerate, manageDevices, sendFile, quit] { item.target = self }
 
         statusItem.menu = menu
 
@@ -73,6 +79,7 @@ final class MenuBarController {
 
     @objc private func regenerateClicked() { onRegenerateCode?() }
     @objc private func showQRCodeClicked() { onShowQRCode?() }
+    @objc private func manageDevicesClicked() { onManageDevices?() }
     @objc private func sendFileClicked() { onSendFile?() }
     @objc private func quitClicked() { onQuit?() }
 }

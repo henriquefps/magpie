@@ -190,9 +190,10 @@ class ClipboardSyncService : Service() {
     }
 
     private fun saveToDownloads(data: ByteArray, name: String, mime: String?) {
+        val resolvedMime = mime ?: "application/octet-stream"
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, mime ?: "application/octet-stream")
+            put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val resolver = contentResolver
@@ -201,7 +202,7 @@ class ClipboardSyncService : Service() {
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
-        showFileNotification(name)
+        showFileNotification(name, uri, resolvedMime)
     }
 
     // MARK: - Outgoing (phone -> Mac)
@@ -290,12 +291,21 @@ class ClipboardSyncService : Service() {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(status))
     }
 
-    private fun showFileNotification(name: String) {
+    private fun showFileNotification(name: String, uri: android.net.Uri, mime: String) {
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooserIntent = Intent.createChooser(viewIntent, "Open $name with")
+        val pendingIntent = PendingIntent.getActivity(
+            this, uri.hashCode(), chooserIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("magpie")
-            .setContentText("received $name")
+            .setContentText("received $name — tap to open")
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
             .build()
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID + 1, notification)
     }

@@ -44,6 +44,7 @@ struct Run: ParsableCommand {
         app.setActivationPolicy(.accessory)
         let menuBar = MainActor.assumeIsolated { MenuBarController(pairingCode: pairing.pairingCode) }
         let qrWindow = MainActor.assumeIsolated { QRCodeWindowController() }
+        let deviceWindow = MainActor.assumeIsolated { DeviceManagerWindowController() }
 
         // Server -> local state. All three callbacks already arrive on the
         // main queue (WebSocketServer hops there before invoking them), so
@@ -104,6 +105,22 @@ struct Run: ParsableCommand {
                 MainActor.assumeIsolated {
                     qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: pairing.pairingCode)
                     qrWindow.show()
+                }
+            }
+            menuBar.onManageDevices = {
+                MainActor.assumeIsolated {
+                    deviceWindow.update(devices: pairing.devices)
+                    deviceWindow.show()
+                }
+            }
+            deviceWindow.onForget = { token in
+                pairing.forget(token: token)
+                // Disconnecting (if the device is currently connected) is
+                // async on the server's queue; the paired-count in the menu
+                // bar self-corrects via onPairedCountChanged once that lands.
+                server.disconnectDevice(token: token)
+                MainActor.assumeIsolated {
+                    deviceWindow.update(devices: pairing.devices)
                 }
             }
             menuBar.onSendFile = {

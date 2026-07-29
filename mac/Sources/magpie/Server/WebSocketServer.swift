@@ -70,6 +70,18 @@ final class WebSocketServer {
         clients.removeAll()
     }
 
+    /// Forcibly closes any live connection currently using this device
+    /// token — used right after the device is forgotten via the UI, so a
+    /// still-open connection doesn't linger as if nothing happened.
+    func disconnectDevice(token: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for client in self.clients.values where client.token == token {
+                client.connection.cancel()
+            }
+        }
+    }
+
     /// Send a frame (and optional binary payload) to every paired,
     /// connected client, optionally skipping one connection — used to
     /// avoid echoing a message straight back to whoever sent it.

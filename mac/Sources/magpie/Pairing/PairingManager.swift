@@ -62,6 +62,24 @@ final class PairingManager {
 
     var pairedDeviceNames: [String] { Array(pairedDevices.values) }
 
+    struct PairedDevice: Identifiable {
+        var id: String { token }
+        let token: String
+        let name: String
+    }
+
+    var devices: [PairedDevice] {
+        pairedDevices.map { PairedDevice(token: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Removes a paired device. It'll need a fresh pairing code to
+    /// reconnect — its old token is gone for good.
+    func forget(token: String) {
+        pairedDevices.removeValue(forKey: token)
+        save()
+    }
+
     private func save() {
         let state = State(pairingCode: pairingCode, pairedDevices: pairedDevices)
         guard let data = try? JSONEncoder().encode(state) else { return }

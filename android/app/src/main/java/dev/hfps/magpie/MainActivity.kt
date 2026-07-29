@@ -191,6 +191,7 @@ private fun PairingScreen(
                     .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setPrompt("Scan the QR code from magpie on your Mac")
                     .setBeepEnabled(false)
+                    .setOrientationLocked(true)
                 qrScanLauncher.launch(options)
             },
             modifier = Modifier.fillMaxWidth(),
