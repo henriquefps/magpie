@@ -5,7 +5,13 @@ the overall architecture and wire protocol.
 
 ## Build & install
 
-Requires the Android SDK (compileSdk 36) and JDK 17.
+**Easiest:** open `android/` in Android Studio, plug in your phone (USB
+debugging on), and hit Run. A normal debug install — there's no release
+signing or Play Store distribution involved, so debug is the "real" build
+here, not a lesser one.
+
+**Command line**, if you'd rather not open Android Studio (requires the
+Android SDK, compileSdk 36, and JDK 17):
 
 ```sh
 cd android

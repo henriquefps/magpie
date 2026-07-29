@@ -8,6 +8,28 @@ LAN.
 
 Named for the bird that collects shiny things and carries them off.
 
+## Install
+
+**Mac** (requires macOS 14+):
+
+```sh
+cd mac
+swift build -c release
+sudo cp .build/release/magpie /usr/local/bin/magpie
+magpie install --launch-at-login   # runs in the background from login on
+```
+
+**Android** (requires Android Studio, or the SDK + JDK 17 for the command
+line — see [android/README.md](android/README.md)):
+
+Open `android/` in Android Studio and run it onto your device — no release
+signing or special setup needed, a normal debug install is enough.
+
+Then pair once: click the bird in the Mac's menu bar → **Show QR code…**,
+and scan it from the Android app. Full details, the uninstall steps, and
+the "why" behind the setup are in [mac/README.md](mac/README.md) and
+[android/README.md](android/README.md).
+
 ## How it works
 
 ```
