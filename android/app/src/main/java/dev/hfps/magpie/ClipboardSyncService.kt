@@ -1,0 +1,253 @@
+package dev.hfps.magpie
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Intent
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import androidx.core.content.FileProvider
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Foreground service owning the WebSocket connection to the Mac host and
+ * the clipboard bridge in both directions. Runs with a persistent
+ * low-priority notification so Android is less likely to kill it and so
+ * the ClipboardManager listener has the best realistic chance of firing
+ * while the app isn't in the foreground — see the top-level README for
+ * why this is "best effort, not guaranteed" on stock Android 10+.
+ */
+class ClipboardSyncService : Service() {
+
+    private lateinit var prefs: Prefs
+    private lateinit var clipboardManager: ClipboardManager
+    private var client: OkHttpClient? = null
+    private var webSocket: WebSocket? = null
+    private var pendingFrame: ControlFrame? = null
+    private var connected = false
+    private var suppressNextClipChange = false
+    private var stopped = false
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onLocalClipChanged() }
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification("connecting…"))
+        clipboardManager.addPrimaryClipChangedListener(clipListener)
+        connect()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        stopped = true
+        reconnectHandler.removeCallbacksAndMessages(null)
+        clipboardManager.removePrimaryClipChangedListener(clipListener)
+        webSocket?.close(1000, "service stopping")
+        client?.dispatcher?.executorService?.shutdown()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    // MARK: - Connection
+
+    private fun connect() {
+        if (stopped || !prefs.isConfigured) return
+
+        val okHttpClient = OkHttpClient.Builder()
+            .pingInterval(20, TimeUnit.SECONDS)
+            .build()
+        client = okHttpClient
+
+        val request = Request.Builder()
+            .url("ws://${prefs.host}:${prefs.port}")
+            .build()
+
+        webSocket = okHttpClient.newWebSocket(
+            request,
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    val frame = ControlFrame(
+                        type = MessageType.PAIR_REQUEST,
+                        token = prefs.token,
+                        deviceName = prefs.deviceName,
+                    )
+                    webSocket.send(frame.toJson())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    handleControlFrame(text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    handleBinaryPayload(bytes)
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    connected = false
+                    updateNotification("disconnected — retrying")
+                    scheduleReconnect()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    connected = false
+                    updateNotification("disconnected — retrying")
+                    scheduleReconnect()
+                }
+            },
+        )
+    }
+
+    private fun scheduleReconnect() {
+        if (stopped) return
+        reconnectHandler.postDelayed({ connect() }, RECONNECT_DELAY_MS)
+    }
+
+    // MARK: - Incoming (Mac -> phone)
+
+    private fun handleControlFrame(json: String) {
+        val frame = ControlFrame.fromJson(json) ?: return
+        when (frame.type) {
+            MessageType.PAIR_ACCEPTED -> {
+                connected = true
+                updateNotification("connected to ${frame.deviceName ?: "Mac"}")
+            }
+            MessageType.PAIR_REJECTED -> {
+                connected = false
+                updateNotification("pairing rejected — check the code in the app")
+            }
+            MessageType.CLIPBOARD_TEXT -> frame.text?.let { applyRemoteText(it) }
+            MessageType.CLIPBOARD_IMAGE, MessageType.FILE -> pendingFrame = frame
+        }
+    }
+
+    private fun handleBinaryPayload(bytes: ByteString) {
+        val frame = pendingFrame ?: return
+        pendingFrame = null
+        when (frame.type) {
+            MessageType.CLIPBOARD_IMAGE -> applyRemoteImage(bytes.toByteArray(), frame.mime ?: "image/png")
+            MessageType.FILE -> saveToDownloads(bytes.toByteArray(), frame.name ?: "file", frame.mime)
+        }
+    }
+
+    private fun applyRemoteText(text: String) {
+        suppressNextClipChange = true
+        clipboardManager.setPrimaryClip(ClipData.newPlainText("magpie", text))
+    }
+
+    private fun applyRemoteImage(data: ByteArray, mime: String) {
+        // ClipData can't carry raw image bytes directly — write to a cache
+        // file and put a content:// URI on the clipboard instead. The
+        // FileProvider's grantUriPermissions="true" lets whatever app
+        // performs the paste read it.
+        val ext = if (mime == "image/jpeg") "jpg" else "png"
+        val file = File(cacheDir, "magpie-clip.$ext")
+        file.writeBytes(data)
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+
+        suppressNextClipChange = true
+        clipboardManager.setPrimaryClip(ClipData.newUri(contentResolver, "magpie image", uri))
+    }
+
+    private fun saveToDownloads(data: ByteArray, name: String, mime: String?) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, mime ?: "application/octet-stream")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return
+        resolver.openOutputStream(uri)?.use { it.write(data) }
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        showFileNotification(name)
+    }
+
+    // MARK: - Outgoing (phone -> Mac)
+
+    private fun onLocalClipChanged() {
+        if (suppressNextClipChange) {
+            suppressNextClipChange = false
+            return
+        }
+        val ws = webSocket ?: return
+        if (!connected) return
+
+        val clip = clipboardManager.primaryClip ?: return
+        if (clip.itemCount == 0) return
+        val item = clip.getItemAt(0)
+        val description = clip.description
+
+        when {
+            description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) -> {
+                val text = item.text?.toString() ?: return
+                ws.send(ControlFrame(type = MessageType.CLIPBOARD_TEXT, text = text).toJson())
+            }
+            description.hasMimeType("image/*") -> {
+                val uri = item.uri ?: return
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+                val mime = contentResolver.getType(uri) ?: "image/png"
+                ws.send(ControlFrame(type = MessageType.CLIPBOARD_IMAGE, mime = mime, bytes = bytes.size).toJson())
+                ws.send(bytes.toByteString())
+            }
+        }
+    }
+
+    // MARK: - Notification
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "magpie sync", NotificationManager.IMPORTANCE_LOW)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(status: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("magpie")
+            .setContentText(status)
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setOngoing(true)
+            .build()
+
+    private fun updateNotification(status: String) {
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(status))
+    }
+
+    private fun showFileNotification(name: String) {
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("magpie")
+            .setContentText("received $name")
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setAutoCancel(true)
+            .build()
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID + 1, notification)
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "magpie-sync"
+        private const val NOTIFICATION_ID = 1
+        private const val RECONNECT_DELAY_MS = 5000L
+    }
+}
