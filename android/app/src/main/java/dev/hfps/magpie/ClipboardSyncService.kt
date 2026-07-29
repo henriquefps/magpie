@@ -3,11 +3,13 @@ package dev.hfps.magpie
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
@@ -49,6 +51,7 @@ class ClipboardSyncService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         prefs = Prefs(this)
         clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
 
@@ -59,10 +62,20 @@ class ClipboardSyncService : Service() {
         connect()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Tapping the notification's "Sync clipboard now" action re-delivers
+        // here via onStartCommand rather than onCreate (the service is
+        // already running) — that tap is itself the momentary interaction
+        // that lets the read succeed even though the app isn't foregrounded.
+        if (intent?.action == ACTION_SYNC_NOW) {
+            syncClipboardNow(applicationContext)
+        }
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         stopped = true
+        if (instance === this) instance = null
         reconnectHandler.removeCallbacksAndMessages(null)
         clipboardManager.removePrimaryClipChangedListener(clipListener)
         webSocket?.close(1000, "service stopping")
@@ -202,9 +215,17 @@ class ClipboardSyncService : Service() {
             suppressNextClipChange = false
             return
         }
-        val ws = webSocket ?: return
         if (!connected) return
+        readAndSendClipboard(clipboardManager, contentResolver)
+    }
 
+    /**
+     * Reads whatever's on the clipboard right now and sends it, if
+     * connected. Shared by the background listener, the in-app manual
+     * button, and the notification action — the only difference between
+     * them is *when* they're allowed to successfully read the clipboard.
+     */
+    private fun readAndSendClipboard(clipboardManager: ClipboardManager, resolver: android.content.ContentResolver) {
         val clip = clipboardManager.primaryClip ?: return
         if (clip.itemCount == 0) return
         val item = clip.getItemAt(0)
@@ -212,17 +233,26 @@ class ClipboardSyncService : Service() {
 
         when {
             description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) -> {
-                val text = item.text?.toString() ?: return
-                ws.send(ControlFrame(type = MessageType.CLIPBOARD_TEXT, text = text).toJson())
+                item.text?.toString()?.let { sendText(it) }
             }
             description.hasMimeType("image/*") -> {
                 val uri = item.uri ?: return
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-                val mime = contentResolver.getType(uri) ?: "image/png"
-                ws.send(ControlFrame(type = MessageType.CLIPBOARD_IMAGE, mime = mime, bytes = bytes.size).toJson())
-                ws.send(bytes.toByteString())
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+                val mime = resolver.getType(uri) ?: "image/png"
+                sendImage(bytes, mime)
             }
         }
+    }
+
+    fun sendText(text: String) {
+        val ws = webSocket?.takeIf { connected } ?: return
+        ws.send(ControlFrame(type = MessageType.CLIPBOARD_TEXT, text = text).toJson())
+    }
+
+    fun sendImage(bytes: ByteArray, mime: String) {
+        val ws = webSocket?.takeIf { connected } ?: return
+        ws.send(ControlFrame(type = MessageType.CLIPBOARD_IMAGE, mime = mime, bytes = bytes.size).toJson())
+        ws.send(bytes.toByteString())
     }
 
     // MARK: - Notification
@@ -232,13 +262,19 @@ class ClipboardSyncService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
-    private fun buildNotification(status: String): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildNotification(status: String): Notification {
+        val syncIntent = Intent(this, ClipboardSyncService::class.java).setAction(ACTION_SYNC_NOW)
+        val syncPendingIntent = PendingIntent.getService(
+            this, 0, syncIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("magpie")
             .setContentText(status)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_upload, "Sync clipboard now", syncPendingIntent)
             .build()
+    }
 
     private fun updateNotification(status: String) {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(status))
@@ -258,5 +294,25 @@ class ClipboardSyncService : Service() {
         private const val CHANNEL_ID = "magpie-sync"
         private const val NOTIFICATION_ID = 1
         private const val RECONNECT_DELAY_MS = 5000L
+        const val ACTION_SYNC_NOW = "dev.hfps.magpie.ACTION_SYNC_NOW"
+
+        /** Set while the service is alive — same-process access from the
+         * Activity/notification action, no binding needed. */
+        var instance: ClipboardSyncService? = null
+            private set
+
+        /**
+         * Reads the clipboard right now and forwards it to the Mac if
+         * connected. Only call this from a context where the app just had
+         * a direct user interaction (a button tap in the app, or a
+         * notification action tap) — that's what makes the read succeed
+         * despite the background restriction the rest of this file works
+         * around.
+         */
+        fun syncClipboardNow(context: Context) {
+            val service = instance ?: return
+            val clipboardManager = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            service.readAndSendClipboard(clipboardManager, context.contentResolver)
+        }
     }
 }

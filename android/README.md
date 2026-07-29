@@ -36,23 +36,36 @@ Apple Silicon Mac with `brew install openjdk@17`.)
 Android has restricted background clipboard **reads** since API 29: an app
 without input focus generally can't see clipboard changes made in other
 apps unless it's the default IME or holds a foreground service with an
-active listener. magpie runs `ClipboardSyncService` as a foreground service
-(low-priority persistent notification) specifically to get
-`OnPrimaryClipChangedListener` the best realistic chance of firing while
-backgrounded — this matches what other clipboard-sync apps (e.g. KDE
-Connect) do — but it's **not guaranteed on every device/Android version**;
-some OEM skins are more aggressive about killing background listeners than
-stock Android.
+active listener. Writing the clipboard (Mac → phone) has no such
+restriction and always works in the background. Files always sync too,
+since they're sent explicitly rather than clipboard-triggered.
 
-What's unaffected by this restriction:
-- **Mac → phone always works in the background** — writing the clipboard
-  has no such restriction.
-- **Files always sync** regardless of clipboard state, since they're sent
-  explicitly (not clipboard-triggered).
+For phone → Mac, magpie gives you three ways to get text/images across,
+in increasing order of "automatic":
 
-If phone → Mac clipboard sync feels flaky while the app is backgrounded on
-your specific device, that's the platform restriction, not a magpie bug —
-opening the app briefly after copying is the reliable workaround.
+1. **Automatic while the app is open.** `ClipboardSyncService`'s
+   `OnPrimaryClipChangedListener` fires and reads succeed whenever the app
+   has focus — no setup needed.
+2. **Manual, from the app or the notification, works in the background
+   with no extra permission.** A "Sync clipboard now" button in the app,
+   and the same action on the persistent notification, read the clipboard
+   at the moment you tap — that direct interaction is enough to satisfy
+   the platform's focus check even though the app itself isn't
+   foregrounded.
+3. **Fully automatic in the background, opt-in.** Enabling
+   `ClipboardAccessibilityService` (Settings → Accessibility, linked from
+   the app's "Enable in Settings" button) exempts the app from the
+   background-read restriction entirely — the same technique other
+   clipboard-manager apps use. It's a real, sensitive permission grant
+   (Android shows its own warning about it), so it's off by default; the
+   app explains what it's for right where you'd enable it. This service
+   does nothing with accessibility events — its only purpose is the
+   exemption.
+
+None of this is part of Android's documented public API contract — it's
+empirically how the platform behaves, relied upon by this app (and others)
+the same way. Treat reliability as "best effort, matches other clipboard
+apps," not a guarantee across every OEM skin and Android version.
 
 ## Stack
 

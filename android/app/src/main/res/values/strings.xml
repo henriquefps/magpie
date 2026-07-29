@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">magpie</string>
+    <string name="accessibility_service_description">Lets magpie sync clipboard copies to your Mac while the app isn\'t on screen. magpie does not read screen content or track what you do — enabling this only grants clipboard access in the background.</string>
 </resources>
