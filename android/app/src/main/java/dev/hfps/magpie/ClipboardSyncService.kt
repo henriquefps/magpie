@@ -141,6 +141,11 @@ class ClipboardSyncService : Service() {
         when (frame.type) {
             MessageType.PAIR_ACCEPTED -> {
                 connected = true
+                // The Mac returns a new permanent device token here, not
+                // an echo of the one-time code we just used — the code is
+                // single-use and won't work again even for a reconnect,
+                // so this is what future pair-requests must send instead.
+                frame.token?.let { prefs.token = it }
                 val deviceName = frame.deviceName ?: "Mac"
                 updateNotification("connected to $deviceName")
                 SyncStatus.update(ConnectionStatus.Connected(deviceName))
@@ -246,6 +251,14 @@ class ClipboardSyncService : Service() {
         ws.send(bytes.toByteString())
     }
 
+    fun sendFile(bytes: ByteArray, name: String, mime: String?) {
+        val ws = webSocket?.takeIf { connected } ?: return
+        ws.send(
+            ControlFrame(type = MessageType.FILE, name = name, mime = mime, bytes = bytes.size).toJson()
+        )
+        ws.send(bytes.toByteString())
+    }
+
     // MARK: - Notification
 
     private fun createNotificationChannel() {
@@ -309,6 +322,28 @@ class ClipboardSyncService : Service() {
             val service = instance ?: return
             val clipboardManager = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             service.readAndSendClipboard(clipboardManager, context.contentResolver)
+        }
+
+        /**
+         * Reads a file from a content:// URI (from the Share sheet or the
+         * in-app file picker) and forwards it to the Mac if connected.
+         */
+        fun sendFileNow(context: Context, uri: android.net.Uri) {
+            val service = instance ?: return
+            val resolver = context.contentResolver
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+            val name = queryDisplayName(resolver, uri) ?: uri.lastPathSegment ?: "file"
+            val mime = resolver.getType(uri)
+            service.sendFile(bytes, name, mime)
+        }
+
+        private fun queryDisplayName(resolver: android.content.ContentResolver, uri: android.net.Uri): String? {
+            val projection = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)
+            resolver.query(uri, projection, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) return cursor.getString(index)
+            }
+            return null
         }
     }
 }

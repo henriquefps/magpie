@@ -48,4 +48,8 @@ dependencies {
     // WebSocket client only — no HTTP routing/server needed, so OkHttp
     // (not a full framework) is the lightest well-tested option here.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // QR scanning for pairing. Ready-made camera + scan Activity — much
+    // less code than wiring CameraX + ML Kit ourselves for one QR read.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }
