@@ -8,3 +8,6 @@ android/app/build/
 android/local.properties
 android/.idea/
 android/*.iml
+android/keystore.properties
+android/*.keystore
+android/*.jks

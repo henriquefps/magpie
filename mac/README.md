@@ -45,6 +45,25 @@ magpie install --launch-at-login
 magpie install --uninstall
 ```
 
+## Uninstall
+
+```sh
+magpie install --uninstall              # stops it and removes the LaunchAgent
+sudo rm /usr/local/bin/magpie           # removes the binary
+rm -rf ~/.config/magpie                 # optional — pairing codes, paired devices, TLS identity
+```
+
+`install --uninstall` only removes the LaunchAgent (`~/Library/LaunchAgents/dev.hfps.magpie.plist`)
+and stops the running daemon — it doesn't touch the binary or your data.
+If you're just moving the LaunchAgent aside temporarily (not uninstalling
+for good), stop there and skip the other two.
+
+Note the third command *does* delete paired-device tokens and the TLS
+identity — if you reinstall later and re-pair, that's fine (fresh QR,
+fresh code), but any phone still holding the old pairing will need to
+scan a new QR since the old one references a now-gone device token and
+certificate.
+
 ## Stack
 
 - **Swift** — single SPM executable target, zero third-party Swift
