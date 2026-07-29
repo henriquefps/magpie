@@ -101,3 +101,7 @@ magpie/
 
 See [mac/README.md](mac/README.md) and [android/README.md](android/README.md)
 for platform-specific build/install instructions.
+
+## License
+
+GPLv3 — see [LICENSE](LICENSE).
