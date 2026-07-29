@@ -55,6 +55,7 @@ class ClipboardSyncService : Service() {
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification("connecting…"))
         clipboardManager.addPrimaryClipChangedListener(clipListener)
+        SyncStatus.update(ConnectionStatus.Connecting)
         connect()
     }
 
@@ -66,6 +67,7 @@ class ClipboardSyncService : Service() {
         clipboardManager.removePrimaryClipChangedListener(clipListener)
         webSocket?.close(1000, "service stopping")
         client?.dispatcher?.executorService?.shutdown()
+        SyncStatus.update(ConnectionStatus.Idle)
         super.onDestroy()
     }
 
@@ -75,6 +77,7 @@ class ClipboardSyncService : Service() {
 
     private fun connect() {
         if (stopped || !prefs.isConfigured) return
+        SyncStatus.update(ConnectionStatus.Connecting)
 
         val okHttpClient = OkHttpClient.Builder()
             .pingInterval(20, TimeUnit.SECONDS)
@@ -108,12 +111,14 @@ class ClipboardSyncService : Service() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     connected = false
                     updateNotification("disconnected — retrying")
+                    SyncStatus.update(ConnectionStatus.Disconnected)
                     scheduleReconnect()
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     connected = false
                     updateNotification("disconnected — retrying")
+                    SyncStatus.update(ConnectionStatus.Disconnected)
                     scheduleReconnect()
                 }
             },
@@ -132,11 +137,15 @@ class ClipboardSyncService : Service() {
         when (frame.type) {
             MessageType.PAIR_ACCEPTED -> {
                 connected = true
-                updateNotification("connected to ${frame.deviceName ?: "Mac"}")
+                val deviceName = frame.deviceName ?: "Mac"
+                updateNotification("connected to $deviceName")
+                SyncStatus.update(ConnectionStatus.Connected(deviceName))
             }
             MessageType.PAIR_REJECTED -> {
                 connected = false
+                val reason = frame.reason ?: "invalid token"
                 updateNotification("pairing rejected — check the code in the app")
+                SyncStatus.update(ConnectionStatus.Rejected(reason))
             }
             MessageType.CLIPBOARD_TEXT -> frame.text?.let { applyRemoteText(it) }
             MessageType.CLIPBOARD_IMAGE, MessageType.FILE -> pendingFrame = frame
