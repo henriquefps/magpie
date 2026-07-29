@@ -28,11 +28,20 @@ Named for the bird that collects shiny things and carries them off.
 - **Fixed IP, no discovery.** Both sides already have static IPs on the LAN
   (per your network setup), so there's no mDNS/Bonjour layer to get right —
   the phone is configured once with the Mac's IP and port.
-- **Pairing token, not open access.** On first run (or `magpie pair`), the
-  Mac generates a short alphanumeric code and prints it. The phone enters
-  the Mac's IP/port plus that code once; the Mac remembers the phone's
-  token afterwards (`~/.config/magpie/paired-devices.json`). Anything on
-  the LAN without a valid token is rejected at the WebSocket handshake.
+- **Pairing token, not open access, and the pairing code is single-use.**
+  On first run (or `magpie pair`), the Mac generates a short alphanumeric
+  code and prints it (or shows it as a QR — `magpie://<ip>:<port>/<code>`,
+  from the menu bar). The phone enters (or scans) the Mac's IP/port plus
+  that code once. That one-time code and the phone's ongoing credential
+  are deliberately different strings: on a successful pair, the Mac mints
+  a brand-new permanent device token, sends it back in `pair-accepted`,
+  and immediately retires the pairing code by generating the next one —
+  so the code that was just used can't pair a second device, and doesn't
+  even work as a reconnect credential for anyone who merely saw it (an old
+  QR screenshot, a shoulder-surfed code). The phone swaps to the new token
+  transparently. Paired devices persist in
+  `~/.config/magpie/paired-devices.json`; anything on the LAN without a
+  valid token is rejected at the WebSocket handshake.
 - **Background on Android, honestly:** Android blocks background clipboard
   *reads* since API 29 unless the app holds input focus or runs as a
   foreground service with an active listener — this is a documented
@@ -56,11 +65,14 @@ Control frame shape:
 { "id": "uuid", "type": "clipboard-text", "text": "copied string" }
 { "id": "uuid", "type": "clipboard-image", "mime": "image/png", "bytes": 48213 }
 { "id": "uuid", "type": "file", "name": "invoice.pdf", "mime": "application/pdf", "bytes": 1839213 }
-{ "id": "uuid", "type": "pair-request", "token": "K7QX-9F2M" }
-{ "id": "uuid", "type": "pair-accepted", "deviceName": "Henrique's Mac" }
+{ "id": "uuid", "type": "pair-request", "token": "K7QX-9F2M", "deviceName": "Pixel 9" }
+{ "id": "uuid", "type": "pair-accepted", "token": "Q4MZ-7WXA", "deviceName": "Henrique's Mac" }
 { "id": "uuid", "type": "pair-rejected", "reason": "invalid token" }
 ```
 
+- `pair-accepted.token` is the phone's new *permanent* device token, not
+  an echo of the one-time code it just used — the client must persist it
+  and send it (not the original code) on every future `pair-request`.
 - `clipboard-text` / `pair-*` are control-only — no binary frame follows.
 - `clipboard-image` and `file` are immediately followed by one binary WS
   frame of exactly `bytes` length — the raw payload.

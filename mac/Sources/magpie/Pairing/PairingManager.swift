@@ -8,7 +8,7 @@ import Foundation
 final class PairingManager {
     private let stateFile: URL
     private(set) var pairingCode: String
-    private var pairedDevices: [String: String]  // token -> device name
+    private var pairedDevices: [String: String]  // permanent device token -> device name
 
     init() {
         let dir = FileManager.default.homeDirectoryForCurrentUser
@@ -36,17 +36,28 @@ final class PairingManager {
         return pairingCode
     }
 
-    /// Validates an incoming pair-request token. Already-paired tokens are
-    /// always accepted; a token matching the current pairing code pairs a
-    /// new device (recorded under `deviceName`) and is remembered from
-    /// then on, even after the pairing code is later regenerated.
-    func authorize(token: String, deviceName: String) -> Bool {
-        guard !token.isEmpty else { return false }
-        if pairedDevices[token] != nil { return true }
-        guard token == pairingCode else { return false }
-        pairedDevices[token] = deviceName
+    /// Validates an incoming pair-request. Returns the permanent device
+    /// token the caller should use from now on, or `nil` on rejection.
+    ///
+    /// The one-time pairing code and a device's long-term credential are
+    /// deliberately different strings: reusing the pairing code itself as
+    /// the ongoing token would mean anyone who ever saw it (an old QR
+    /// screenshot, a shoulder-surfed code) could keep reconnecting with it
+    /// forever. So a successful pair-request mints a brand-new device
+    /// token, and the pairing code is retired immediately — regenerated —
+    /// meaning it authorizes nothing at all afterward, not even a
+    /// reconnect from the device that just used it (that device now has
+    /// its own token for that).
+    func authorize(token: String, deviceName: String) -> String? {
+        guard !token.isEmpty else { return nil }
+        if pairedDevices[token] != nil { return token }
+        guard token == pairingCode else { return nil }
+
+        let deviceToken = Self.generateCode()
+        pairedDevices[deviceToken] = deviceName
+        pairingCode = Self.generateCode()
         save()
-        return true
+        return deviceToken
     }
 
     var pairedDeviceNames: [String] { Array(pairedDevices.values) }

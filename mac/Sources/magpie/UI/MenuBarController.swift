@@ -10,6 +10,8 @@ final class MenuBarController {
     private let pairingCodeLabel: NSMenuItem
 
     var onRegenerateCode: (() -> Void)?
+    var onShowQRCode: (() -> Void)?
+    var onSendFile: (() -> Void)?
     var onQuit: (() -> Void)?
 
     init(pairingCode: String) {
@@ -28,15 +30,25 @@ final class MenuBarController {
 
         menu.addItem(.separator())
 
+        let showQR = NSMenuItem(title: "Show QR code…", action: #selector(showQRCodeClicked), keyEquivalent: "")
+        menu.addItem(showQR)
+
         let regenerate = NSMenuItem(
             title: "Regenerate pairing code", action: #selector(regenerateClicked), keyEquivalent: ""
         )
         menu.addItem(regenerate)
 
+        menu.addItem(.separator())
+
+        let sendFile = NSMenuItem(title: "Send file…", action: #selector(sendFileClicked), keyEquivalent: "")
+        menu.addItem(sendFile)
+
+        menu.addItem(.separator())
+
         let quit = NSMenuItem(title: "Quit magpie", action: #selector(quitClicked), keyEquivalent: "q")
         menu.addItem(quit)
 
-        for item in [regenerate, quit] { item.target = self }
+        for item in [showQR, regenerate, sendFile, quit] { item.target = self }
 
         statusItem.menu = menu
 
@@ -60,5 +72,7 @@ final class MenuBarController {
     }
 
     @objc private func regenerateClicked() { onRegenerateCode?() }
+    @objc private func showQRCodeClicked() { onShowQRCode?() }
+    @objc private func sendFileClicked() { onSendFile?() }
     @objc private func quitClicked() { onQuit?() }
 }

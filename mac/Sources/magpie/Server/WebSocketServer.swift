@@ -33,6 +33,9 @@ final class WebSocketServer {
     var onClipboardImage: ((Data, String, _ from: String) -> Void)?
     var onFile: ((Data, String, String?, _ from: String) -> Void)?
     var onPairedCountChanged: ((Int) -> Void)?
+    /// Fires when a new device pairs — pairing codes are single-use, so
+    /// this is also how the UI learns the next code to show.
+    var onDevicePaired: ((_ deviceName: String, _ nextCode: String) -> Void)?
 
     init(port: UInt16, pairing: PairingManager) {
         self.port = NWEndpoint.Port(rawValue: port)!
@@ -157,14 +160,26 @@ final class WebSocketServer {
         case .pairRequest:
             let token = frame.token ?? ""
             let deviceName = frame.deviceName ?? "Android device"
-            if pairing.authorize(token: token, deviceName: deviceName) {
-                client.token = token
+            // authorize() regenerates pairingCode iff this is a brand-new
+            // pairing (single-use codes) — comparing before/after is how
+            // we tell a new pairing from a reconnect using an already-
+            // issued device token.
+            let codeBeforeAuth = pairing.pairingCode
+            if let deviceToken = pairing.authorize(token: token, deviceName: deviceName) {
+                client.token = deviceToken
                 client.deviceName = deviceName
                 send(
-                    ControlFrame(id: UUID().uuidString, type: .pairAccepted, deviceName: Host.current().localizedName),
+                    ControlFrame(
+                        id: UUID().uuidString, type: .pairAccepted,
+                        token: deviceToken, deviceName: Host.current().localizedName
+                    ),
                     payload: nil, to: connection
                 )
                 publishPairedCount()
+                if pairing.pairingCode != codeBeforeAuth {
+                    let nextCode = pairing.pairingCode
+                    DispatchQueue.main.async { [onDevicePaired] in onDevicePaired?(deviceName, nextCode) }
+                }
             } else {
                 send(
                     ControlFrame(id: UUID().uuidString, type: .pairRejected, reason: "invalid token"),

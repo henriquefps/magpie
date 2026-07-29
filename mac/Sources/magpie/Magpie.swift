@@ -1,6 +1,7 @@
 import AppKit
 import ArgumentParser
 import Foundation
+import UniformTypeIdentifiers
 
 @main
 struct Magpie: ParsableCommand {
@@ -42,6 +43,7 @@ struct Run: ParsableCommand {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let menuBar = MainActor.assumeIsolated { MenuBarController(pairingCode: pairing.pairingCode) }
+        let qrWindow = MainActor.assumeIsolated { QRCodeWindowController() }
 
         // Server -> local state. All three callbacks already arrive on the
         // main queue (WebSocketServer hops there before invoking them), so
@@ -58,6 +60,13 @@ struct Run: ParsableCommand {
             MainActor.assumeIsolated { watcher.suppressNextChange() }
             ClipboardWriter.applyImage(data, mime: mime)
             FileHandle.standardError.write(Data("← image from \(from) (\(data.count) bytes)\n".utf8))
+        }
+        server.onDevicePaired = { deviceName, nextCode in
+            MainActor.assumeIsolated {
+                menuBar.setPairingCode(nextCode)
+                qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: nextCode)
+            }
+            notifyUser(title: "magpie", body: "\(deviceName) paired")
         }
         server.onFile = { data, name, _, from in
             do {
@@ -85,8 +94,38 @@ struct Run: ParsableCommand {
         MainActor.assumeIsolated {
             menuBar.onRegenerateCode = {
                 let code = pairing.regenerateCode()
-                MainActor.assumeIsolated { menuBar.setPairingCode(code) }
+                MainActor.assumeIsolated {
+                    menuBar.setPairingCode(code)
+                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: code)
+                }
                 FileHandle.standardError.write(Data("new pairing code: \(code)\n".utf8))
+            }
+            menuBar.onShowQRCode = {
+                MainActor.assumeIsolated {
+                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: pairing.pairingCode)
+                    qrWindow.show()
+                }
+            }
+            menuBar.onSendFile = {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = true
+                panel.canChooseDirectories = false
+                panel.allowsMultipleSelection = false
+                panel.begin { response in
+                    guard response == .OK, let url = panel.url else { return }
+                    guard let data = try? Data(contentsOf: url) else {
+                        FileHandle.standardError.write(Data("couldn't read \(url.path)\n".utf8))
+                        return
+                    }
+                    let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+                        ?? "application/octet-stream"
+                    let frame = ControlFrame(
+                        id: UUID().uuidString, type: .file, mime: mime, bytes: data.count,
+                        name: url.lastPathComponent
+                    )
+                    server.broadcast(frame, payload: data)
+                    FileHandle.standardError.write(Data("→ sent file \(url.lastPathComponent) (\(data.count) bytes)\n".utf8))
+                }
             }
             menuBar.onQuit = {
                 server.stop()
