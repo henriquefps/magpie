@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Security
 
 /// One accepted WebSocket connection, tracked from handshake through
 /// pairing (or rejection/close). `pendingBinaryFrame` holds a
@@ -25,6 +26,7 @@ private final class ClientConnection {
 final class WebSocketServer {
     private let port: NWEndpoint.Port
     private let pairing: PairingManager
+    private let identity: SecIdentity
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: ClientConnection] = [:]
     private let queue = DispatchQueue(label: "dev.hfps.magpie.server")
@@ -37,16 +39,23 @@ final class WebSocketServer {
     /// this is also how the UI learns the next code to show.
     var onDevicePaired: ((_ deviceName: String, _ nextCode: String) -> Void)?
 
-    init(port: UInt16, pairing: PairingManager) {
+    init(port: UInt16, pairing: PairingManager, identity: SecIdentity) {
         self.port = NWEndpoint.Port(rawValue: port)!
         self.pairing = pairing
+        self.identity = identity
     }
 
     func start() throws {
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
 
-        let parameters = NWParameters.tcp
+        let tlsOptions = NWProtocolTLS.Options()
+        guard let secIdentity = sec_identity_create(identity) else {
+            throw TLSIdentity.TLSError.importFailed
+        }
+        sec_protocol_options_set_local_identity(tlsOptions.securityProtocolOptions, secIdentity)
+
+        let parameters = NWParameters(tls: tlsOptions, tcp: .init())
         parameters.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
         parameters.allowLocalEndpointReuse = true
 

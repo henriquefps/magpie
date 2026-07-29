@@ -11,37 +11,45 @@ Named for the bird that collects shiny things and carries them off.
 ## How it works
 
 ```
-┌─────────────────────┐        WebSocket (ws://<mac-ip>:7420)        ┌──────────────────────┐
-│   Mac (host)         │◀──────────────────────────────────────────▶│  Android (client)     │
-│                       │        one connection per paired phone      │                       │
-│ • NWListener + WS     │                                              │ • Foreground service  │
-│ • NSPasteboard watch  │                                              │ • ClipboardManager    │
-│ • writes ~/Downloads  │                                              │ • writes Downloads/   │
-└─────────────────────┘                                              └──────────────────────┘
+┌─────────────────────┐        WebSocket over TLS (wss://<mac-ip>:7420)        ┌──────────────────────┐
+│   Mac (host)         │◀──────────────────────────────────────────────────────▶│  Android (client)     │
+│                       │           one connection per paired phone              │                       │
+│ • NWListener+WS+TLS   │                                                        │ • Foreground service  │
+│ • NSPasteboard watch  │                                                        │ • ClipboardManager    │
+│ • writes ~/Downloads  │                                                        │ • writes Downloads/   │
+└─────────────────────┘                                                        └──────────────────────┘
 ```
 
 - **Mac is always the host.** It listens on a fixed TCP port (default
-  `7420`) and accepts WebSocket connections from any paired phone. Multiple
+  `7420`) and accepts WSS connections from any paired phone. Multiple
   phones can be connected at once — a clipboard change on the Mac fans out
   to every paired, connected client; a change from any phone updates the
   Mac and every *other* paired phone.
 - **Fixed IP, no discovery.** Both sides already have static IPs on the LAN
   (per your network setup), so there's no mDNS/Bonjour layer to get right —
-  the phone is configured once with the Mac's IP and port.
+  the phone learns the Mac's IP from the pairing QR, not by scanning.
+- **Encrypted, self-signed, trust-on-first-use.** There's no public CA for
+  a LAN with no domain name, so the Mac generates a self-signed certificate
+  once (`~/.config/magpie/identity.p12`) and the pairing QR carries its
+  SHA-256 fingerprint. The phone pins to that exact certificate the moment
+  it scans — not a CA chain, since none exists — so anything presenting a
+  different certificate afterward (a real MITM on the LAN, not just an
+  untrusted-cert warning) is rejected outright. This is also why pairing is
+  QR-only: a 64-character hex fingerprint isn't something you type by hand,
+  so there's no manual IP/port/code entry fallback.
 - **Pairing token, not open access, and the pairing code is single-use.**
-  On first run (or `magpie pair`), the Mac generates a short alphanumeric
-  code and prints it (or shows it as a QR — `magpie://<ip>:<port>/<code>`,
-  from the menu bar). The phone enters (or scans) the Mac's IP/port plus
-  that code once. That one-time code and the phone's ongoing credential
-  are deliberately different strings: on a successful pair, the Mac mints
-  a brand-new permanent device token, sends it back in `pair-accepted`,
-  and immediately retires the pairing code by generating the next one —
-  so the code that was just used can't pair a second device, and doesn't
-  even work as a reconnect credential for anyone who merely saw it (an old
-  QR screenshot, a shoulder-surfed code). The phone swaps to the new token
-  transparently. Paired devices persist in
-  `~/.config/magpie/paired-devices.json`; anything on the LAN without a
-  valid token is rejected at the WebSocket handshake.
+  The QR encodes `magpie://<ip>:<port>/<code>?fp=<cert-sha256>`. That
+  one-time code and the phone's ongoing credential are deliberately
+  different strings: on a successful pair, the Mac mints a brand-new
+  permanent device token, sends it back in `pair-accepted`, and immediately
+  retires the pairing code by generating the next one — so the code that
+  was just used can't pair a second device, and doesn't even work as a
+  reconnect credential for anyone who merely saw it (an old QR screenshot,
+  a shoulder-surfed code). The phone swaps to the new token transparently.
+  Paired devices persist in `~/.config/magpie/paired-devices.json` and can
+  be revoked from the Mac's menu bar (Manage devices…); anything on the LAN
+  without a valid token — or presenting the wrong certificate — is rejected
+  at the WebSocket handshake.
 - **Background on Android, honestly:** Android blocks background clipboard
   *reads* since API 29 unless the app holds input focus or runs as a
   foreground service with an active listener — this is a documented

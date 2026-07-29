@@ -37,7 +37,8 @@ struct Run: ParsableCommand {
         }
 
         let pairing = PairingManager()
-        let server = WebSocketServer(port: port, pairing: pairing)
+        let (identity, fingerprint) = try TLSIdentity.loadOrCreate()
+        let server = WebSocketServer(port: port, pairing: pairing, identity: identity)
         let watcher = ClipboardWatcher()
 
         let app = NSApplication.shared
@@ -65,7 +66,7 @@ struct Run: ParsableCommand {
         server.onDevicePaired = { deviceName, nextCode in
             MainActor.assumeIsolated {
                 menuBar.setPairingCode(nextCode)
-                qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: nextCode)
+                qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: nextCode, fingerprint: fingerprint)
             }
             notifyUser(title: "magpie", body: "\(deviceName) paired")
         }
@@ -97,13 +98,13 @@ struct Run: ParsableCommand {
                 let code = pairing.regenerateCode()
                 MainActor.assumeIsolated {
                     menuBar.setPairingCode(code)
-                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: code)
+                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: code, fingerprint: fingerprint)
                 }
                 FileHandle.standardError.write(Data("new pairing code: \(code)\n".utf8))
             }
             menuBar.onShowQRCode = {
                 MainActor.assumeIsolated {
-                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: pairing.pairingCode)
+                    qrWindow.update(host: LocalNetwork.primaryIPv4Address(), port: port, code: pairing.pairingCode, fingerprint: fingerprint)
                     qrWindow.show()
                 }
             }
@@ -168,7 +169,8 @@ struct Run: ParsableCommand {
         signal(SIGINT, SIG_IGN)
 
         FileHandle.standardError.write(Data(
-            "magpie listening on :\(port) · pairing code: \(pairing.pairingCode) · ^C to quit\n".utf8
+            "magpie listening on :\(port) (wss) · pairing code: \(pairing.pairingCode) · cert fp: \(fingerprint) · ^C to quit\n"
+                .utf8
         ))
         app.run()
     }
@@ -176,20 +178,18 @@ struct Run: ParsableCommand {
 
 struct Pair: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Print (or regenerate) the pairing code new devices enter."
+        abstract: "Print (or regenerate) the pairing code — for reference only, pairing itself is QR-only."
     )
 
     @Flag(name: .long, help: "Generate a new code instead of showing the current one.")
     var regenerate: Bool = false
 
-    @Option(name: .long, help: "Port the running daemon listens on (for display only).")
-    var port: UInt16 = 7420
-
     func run() throws {
         let pairing = PairingManager()
         let code = regenerate ? pairing.regenerateCode() : pairing.pairingCode
         print("pairing code: \(code)")
-        print("enter this in the magpie Android app, along with this Mac's IP and port \(port)")
+        print("pairing needs the QR code (it also carries this Mac's TLS certificate fingerprint,")
+        print("which can't be typed by hand) — click the bird in the menu bar → Show QR code…")
         print("(regenerating only affects new pairings — already-paired phones keep working)")
     }
 }

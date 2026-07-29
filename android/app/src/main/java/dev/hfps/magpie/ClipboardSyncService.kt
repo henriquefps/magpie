@@ -15,8 +15,15 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -25,6 +32,7 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,6 +54,7 @@ class ClipboardSyncService : Service() {
     private var suppressNextClipChange = false
     private var stopped = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { onLocalClipChanged() }
 
@@ -68,6 +77,7 @@ class ClipboardSyncService : Service() {
         stopped = true
         if (instance === this) instance = null
         reconnectHandler.removeCallbacksAndMessages(null)
+        serviceScope.cancel()
         clipboardManager.removePrimaryClipChangedListener(clipListener)
         webSocket?.close(1000, "service stopping")
         client?.dispatcher?.executorService?.shutdown()
@@ -83,13 +93,25 @@ class ClipboardSyncService : Service() {
         if (stopped || !prefs.isConfigured) return
         SyncStatus.update(ConnectionStatus.Connecting)
 
+        // Pinned to the Mac's exact self-signed cert (from the pairing
+        // QR), not a CA chain — there's no CA for a LAN with no domain.
+        // Hostname verification is disabled because we connect by raw IP
+        // (the cert's CN is "magpie", which no IP would ever match) — the
+        // fingerprint pin is the identity check here, and it's strictly
+        // stronger than hostname matching would have been anyway.
+        val trustManager = PinnedTrustManager(prefs.certFingerprint)
+        val sslContext = javax.net.ssl.SSLContext.getInstance("TLS")
+        sslContext.init(null, arrayOf<javax.net.ssl.TrustManager>(trustManager), java.security.SecureRandom())
+
         val okHttpClient = OkHttpClient.Builder()
+            .sslSocketFactory(sslContext.socketFactory, trustManager)
+            .hostnameVerifier { _, _ -> true }
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
         client = okHttpClient
 
         val request = Request.Builder()
-            .url("ws://${prefs.host}:${prefs.port}")
+            .url("wss://${prefs.host}:${prefs.port}")
             .build()
 
         webSocket = okHttpClient.newWebSocket(
@@ -252,12 +274,17 @@ class ClipboardSyncService : Service() {
         ws.send(bytes.toByteString())
     }
 
-    fun sendFile(bytes: ByteArray, name: String, mime: String?) {
-        val ws = webSocket?.takeIf { connected } ?: return
-        ws.send(
+    /** Returns false if not connected, or if either WS frame failed to
+     * enqueue (OkHttp's WebSocket.send() reports that instead of
+     * throwing) — callers surface this to the user instead of failing
+     * silently. */
+    fun sendFile(bytes: ByteArray, name: String, mime: String?): Boolean {
+        val ws = webSocket?.takeIf { connected } ?: return false
+        val frameSent = ws.send(
             ControlFrame(type = MessageType.FILE, name = name, mime = mime, bytes = bytes.size).toJson()
         )
-        ws.send(bytes.toByteString())
+        val payloadSent = ws.send(bytes.toByteString())
+        return frameSent && payloadSent
     }
 
     // MARK: - Notification
@@ -337,14 +364,35 @@ class ClipboardSyncService : Service() {
         /**
          * Reads a file from a content:// URI (from the Share sheet or the
          * in-app file picker) and forwards it to the Mac if connected.
+         *
+         * Runs the read on IO and surfaces every failure via Toast — the
+         * previous version did this synchronously on the caller's thread
+         * (usually a button's onClick) with no error handling at all, so
+         * any exception (a revoked URI permission, a closed connection,
+         * anything) just made "Send to Mac" silently do nothing.
          */
         fun sendFileNow(context: Context, uri: android.net.Uri) {
-            val service = instance ?: return
-            val resolver = context.contentResolver
-            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-            val name = queryDisplayName(resolver, uri) ?: uri.lastPathSegment ?: "file"
-            val mime = resolver.getType(uri)
-            service.sendFile(bytes, name, mime)
+            val service = instance ?: run {
+                Toast.makeText(context, "Not connected to a Mac", Toast.LENGTH_SHORT).show()
+                return
+            }
+            service.serviceScope.launch {
+                try {
+                    val resolver = context.contentResolver
+                    val (bytes, name, mime) = withContext(Dispatchers.IO) {
+                        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw IOException("couldn't open $uri")
+                        val name = queryDisplayName(resolver, uri) ?: uri.lastPathSegment ?: "file"
+                        val mime = resolver.getType(uri)
+                        Triple(bytes, name, mime)
+                    }
+                    if (!service.sendFile(bytes, name, mime)) {
+                        Toast.makeText(context, "Not connected — couldn't send $name", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Couldn't send file: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
 
         private fun queryDisplayName(resolver: android.content.ContentResolver, uri: android.net.Uri): String? {

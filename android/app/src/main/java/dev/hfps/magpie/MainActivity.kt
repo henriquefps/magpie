@@ -28,9 +28,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -137,15 +137,20 @@ private fun queryDisplayName(context: android.content.Context, uri: Uri): String
     return uri.lastPathSegment ?: "file"
 }
 
-/** Parses a magpie pairing QR (`magpie://<host>:<port>/<code>`). Null if
- * the scanned content isn't one of ours. */
-private fun parsePairingUri(content: String): Triple<String, Int, String>? {
+private data class ScannedPairing(val host: String, val port: Int, val code: String, val fingerprint: String)
+
+/** Parses a magpie pairing QR: `magpie://<host>:<port>/<code>?fp=<sha256>`.
+ * Null if the scanned content isn't one of ours, or is missing the cert
+ * fingerprint — there's no manual-entry fallback, so an incomplete QR
+ * can't be worked around by typing the rest by hand anymore. */
+private fun parsePairingUri(content: String): ScannedPairing? {
     val uri = Uri.parse(content)
     if (uri.scheme != "magpie") return null
     val host = uri.host ?: return null
     val port = if (uri.port != -1) uri.port else 7420
     val code = uri.path?.removePrefix("/")?.takeIf { it.isNotBlank() } ?: return null
-    return Triple(host, port, code)
+    val fingerprint = uri.getQueryParameter("fp")?.takeIf { it.isNotBlank() } ?: return null
+    return ScannedPairing(host, port, code, fingerprint)
 }
 
 @Composable
@@ -155,19 +160,26 @@ private fun PairingScreen(
     onConnect: () -> Unit,
     onStop: () -> Unit,
 ) {
-    var host by remember { mutableStateOf(prefs.host) }
-    var port by remember { mutableStateOf(prefs.port.toString()) }
-    var token by remember { mutableStateOf(prefs.token) }
     var sharedFileUri by remember { mutableStateOf(initialSharedFileUri) }
     val status by SyncStatus.state.collectAsState()
     val context = LocalContext.current
 
+    // Reopening the app after a previous successful pairing reconnects
+    // automatically — no button needed once the QR has done its job once.
+    LaunchedEffect(Unit) {
+        if (prefs.isConfigured && status is ConnectionStatus.Idle) {
+            onConnect()
+        }
+    }
+
     val qrScanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { content ->
-            parsePairingUri(content)?.let { (scannedHost, scannedPort, scannedCode) ->
-                host = scannedHost
-                port = scannedPort.toString()
-                token = scannedCode
+            parsePairingUri(content)?.let { scanned ->
+                prefs.host = scanned.host
+                prefs.port = scanned.port
+                prefs.token = scanned.code
+                prefs.certFingerprint = scanned.fingerprint
+                onConnect()
             }
         }
     }
@@ -181,7 +193,7 @@ private fun PairingScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("magpie", style = MaterialTheme.typography.headlineMedium)
-        Text("Pair with the Mac running \"magpie pair\" — scan its QR code, or enter IP/port/code manually.")
+        Text("Pair by scanning the QR code shown in magpie's menu bar on the Mac.")
 
         StatusRow(status)
 
@@ -196,41 +208,11 @@ private fun PairingScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Scan QR code")
+            Text(if (prefs.isConfigured) "Pair with a different Mac" else "Scan QR code")
         }
 
-        OutlinedTextField(
-            value = host,
-            onValueChange = { host = it },
-            label = { Text("Mac IP address") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = port,
-            onValueChange = { port = it.filter(Char::isDigit) },
-            label = { Text("Port") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = token,
-            onValueChange = { token = it.uppercase() },
-            label = { Text("Pairing code") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = {
-                prefs.host = host.trim()
-                prefs.port = port.toIntOrNull() ?: 7420
-                prefs.token = token.trim()
-                onConnect()
-            }) {
-                Text("Connect")
-            }
-            OutlinedButton(onClick = onStop) {
+        if (status !is ConnectionStatus.Idle) {
+            OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) {
                 Text("Stop")
             }
         }

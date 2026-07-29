@@ -19,9 +19,16 @@ class Prefs(context: Context) {
         get() = sp.getString("token", "") ?: ""
         set(value) = sp.edit().putString("token", value).apply()
 
+    /** SHA-256 fingerprint (lowercase hex) of the Mac's self-signed TLS
+     * certificate, pinned from the pairing QR (trust-on-first-use — there's
+     * no CA to validate against on a LAN with no domain). */
+    var certFingerprint: String
+        get() = sp.getString("certFingerprint", "") ?: ""
+        set(value) = sp.edit().putString("certFingerprint", value).apply()
+
     val deviceName: String
         get() = Build.MODEL ?: "Android device"
 
     val isConfigured: Boolean
-        get() = host.isNotBlank() && token.isNotBlank()
+        get() = host.isNotBlank() && token.isNotBlank() && certFingerprint.isNotBlank()
 }
